@@ -1,0 +1,302 @@
+import numpy as np
+import math
+import os
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+# --- Parameters ---
+filename = 'nodes.out'
+
+TX = 236; TY = 41; TZ = 95
+
+# --- Load data ---
+v = np.fromfile(filename, dtype=np.float32, sep=' ')
+
+assert v.size == TX * TY * TZ, f'数据量不匹配：期望 {TX*TY*TZ}，实际 {v.size}'
+
+# Reshape: MATLAB reshapes column-major (Fortran order)
+tmp = v.reshape((TZ, TY, TX), order='F')   # tmp[k, j, i]
+
+A = tmp.copy()  # A[k, j, i], shape: (TZ, TY, TX)
+
+
+print(A.shape)
+print(f'{A.min():.6f}  {A.max():.6f}')
+
+# --- Build G: reverse X axis, swap k and i ---
+# MATLAB: G(TX-i+1, j, k) = A(k, j, i)  for i=1..TX, j=1..TY, k=1..TZ
+# In 0-based: G[TX-1-i, j, k] = A[k, j, i]
+# This is equivalent to: take A[0:TZ, :, :] and transpose/flip axes
+
+TX = 110
+G = np.zeros((TX, TY, TZ), dtype=np.float32)
+for i in range(TX):
+    for j in range(TY):
+        for k in range(TZ):
+            G[i, j, k] = A[k, j, i]
+
+# --- Remap solid values ---
+# Replace 1 -> 0 (gas)
+solidIdx = 3
+gasIdx = 0
+G[G == 1] = gasIdx
+
+# --- Solid initialization ---
+# Replace -1 -> solidIdx
+G[G == -1] = solidIdx
+
+
+
+# --- Extend domain in Y by Ny_extra --- 
+Ny_extra = 0 
+G_Y_ext = gasIdx * np.ones((TX, TY + Ny_extra, TZ), dtype=np.float32)
+
+G_Y_ext[:, Ny_extra : Ny_extra + TY, :] = G
+G = G_Y_ext
+TY_old = TY
+TY = TY + Ny_extra
+
+
+# --- Extract the single small leaf ---
+singleSmallLeafStart = 20
+TX_singleSmallLeaf = 62 
+
+# Extract the small leaf
+G_singleSmallLeaf_original = G[
+    singleSmallLeafStart:singleSmallLeafStart + TX_singleSmallLeaf,
+    :, 60:85
+].copy()
+
+# Create a gas-filled array with the full Z dimension
+G_singleSmallLeaf = gasIdx * np.ones(
+    (TX_singleSmallLeaf, TY, TZ),
+    dtype=G.dtype
+)
+
+# Centre the small leaf in the Z direction
+Z_leaf = G_singleSmallLeaf_original.shape[2]  # 33
+Z_start = (TZ - Z_leaf) // 2
+Z_end = Z_start + Z_leaf
+
+G_singleSmallLeaf[:, :, Z_start:Z_end] = G_singleSmallLeaf_original
+
+print("Small leaf shape:", G_singleSmallLeaf.shape)
+print("Small leaf Z range:", Z_start, "to", Z_end - 1)
+
+# --- Merge: single small leaf and original geometry ---
+# --- Merge: single small leaf and original geometry ---
+
+TX_original = G.shape[0]
+
+X_overlap = 45 # Increase this to bring the leaves closer together
+
+# New X dimension
+TX_merge = TX_singleSmallLeaf + TX_original - X_overlap
+
+G_merge = gasIdx * np.ones(
+    (TX_merge, TY, TZ),
+    dtype=G.dtype
+)
+
+# Place the small leaf first
+G_merge[:TX_singleSmallLeaf, :, :] = G_singleSmallLeaf
+
+# Place original geometry shifted towards the small leaf
+original_start = TX_singleSmallLeaf - X_overlap
+
+# Preserve the original solid voxels where geometries overlap
+original_region = G_merge[
+    original_start:original_start + TX_original, :, :
+]
+
+original_region[G != gasIdx] = G[G != gasIdx]
+
+G = G_merge
+TX = G.shape[0]
+
+
+# --- Extend domain in X by Nx_extra ---
+Nx_extra = 100
+G_X_ext = gasIdx*np.ones((TX + Nx_extra, TY, TZ), dtype=np.float32)
+
+# MATLAB: G_ext(Nx_extra : Nx_extra-1+TX, :, :) = G
+# MATLAB 1-based inclusive [Nx_extra, Nx_extra-1+TX] -> 0-based [Nx_extra-1, Nx_extra-1+TX)
+G_X_ext[Nx_extra - 1 : Nx_extra - 1 + TX, :, :] = G
+
+TX_old = TX
+TX = TX + Nx_extra
+
+G = G_X_ext
+
+# --- Set a block of cells to solid (3) ---
+# MATLAB: i=1:100, j=1:10  -> 0-based: i=0:100, j=0:10
+# This creates space for a reservoir before the leaves start
+
+
+reservoirFrontWall_x = Nx_extra - 7
+reservoirBackWall_x = 7
+reservoirHeight = int(0.9*TY)
+reservoirLiquidHeight = int(0.9*reservoirHeight)
+reservoirOutletHeight = int(0.25*reservoirHeight)
+dx = 5
+for i in range(0, TX):
+    for j in range(0, TY):
+        for k in range(0, TZ):
+            
+            reservoirBackWallCond = (i >=reservoirBackWall_x) and (i <= reservoirBackWall_x + dx) and (j <= reservoirHeight)
+            reservoirFrontWallCond = (i >= reservoirFrontWall_x - dx ) and (i<= reservoirFrontWall_x) and (j > reservoirOutletHeight) and (j <= reservoirHeight)
+            
+            if G[i,j,k] == gasIdx:
+                if reservoirBackWallCond or reservoirFrontWallCond: 
+                    #print("condition met")
+                    G[i,j,k] = solidIdx - 1
+                    #print("New value is", G[i,j,k])
+            
+            if G[i,j,k] == gasIdx:
+                if (i >= reservoirBackWall_x + dx) and (i <= reservoirFrontWall_x - dx) and (j < reservoirLiquidHeight):
+                    G[i,j,k] = 1
+                    
+            # if (i > 95) and ( ( k < 5) or ( k> 89) ) and (j < 15):
+            #     if G[i,j,k] == gasIdx:
+            #         G[i,j,k] = solidIdx
+                    
+            if (i > 205) and (k > 5) and (k < (TZ - 5)) and (j > 6):
+                if G[i,j,k] == solidIdx:
+                    G[i,j,k] = gasIdx
+                    
+            if (i > 186) and (k > 5) and (k < (TZ - 5)) and (j > 6) and (j < 11):
+                if G[i,j,k] == solidIdx:
+                    G[i,j,k] = gasIdx
+                    
+            if (i > 197) and (i < 215) and (k > 9) and (k < 34) and (j > 6) and (j < 20):
+                if G[i,j,k] == solidIdx:
+                    G[i,j,k] = gasIdx
+                    
+            if (i > 197) and (i < 215) and (k > 61) and (k < 85) and (j > 6) and (j < 20):
+                if G[i,j,k] == solidIdx:
+                    G[i,j,k] = gasIdx
+        
+
+G[:, 0:7, 0:TZ] = solidIdx
+
+TZ = 72-24
+G = G[:, :, 24:24+TZ]
+
+# Physical Parameters
+theta = 25
+dens1 = 1
+dens2 = 1
+interfaceWidth = 6
+surfaceTension=0.025
+tau1=3.5 #relaxation time of droplet
+tau2=0.56
+clMobility = 0.1
+saveInterval = 2000
+numSteps = int(1e6)
+
+PX = 120
+PY = 1
+PZ = 1
+
+paramFile = open("params.txt", mode="wt")
+paramFile.write(f"{TX}\n")
+paramFile.write(f"{TY}\n")
+paramFile.write(f"{TZ}\n")
+paramFile.write(f"{PX}\n")
+paramFile.write(f"{PY}\n")
+paramFile.write(f"{PZ}\n")
+
+paramFile.write(f"{theta}\n")
+paramFile.write(f"{dens1}\n")
+paramFile.write(f"{dens2}\n")
+paramFile.write(f"{interfaceWidth}\n")
+paramFile.write(f"{surfaceTension}\n")
+paramFile.write(f"{tau1}\n")
+paramFile.write(f"{tau2}\n")
+paramFile.write(f"{clMobility}\n")
+paramFile.write(f"{saveInterval}\n")
+paramFile.write(f"{numSteps}\n")
+paramFile.flush()
+paramFile.close()
+
+# --- Write partitioned data files ---
+os.makedirs('data', exist_ok=True)
+
+ranks = []
+starts = []
+lengths = []
+
+for a in range(1, PX * PY * PZ + 1):
+    rankz = math.ceil(a / (PX * PY))
+    ranky = math.ceil((a - (rankz - 1) * PX * PY) / PX)
+    rankx = a - (rankz - 1) * PX * PY - (ranky - 1) * PX
+
+    ranks.append((rankx, ranky, rankz))
+
+    # X partition
+    if rankx <= TX % PX:
+        lengthx = math.ceil(TX / PX)
+        startx  = (rankx - 1) * lengthx
+    else:
+        lengthx = math.floor(TX / PX)
+        startx  = (rankx - 1) * lengthx + TX % PX
+
+    # Y partition
+    if ranky <= TY % PY:
+        lengthy = math.ceil(TY / PY)
+        starty  = (ranky - 1) * lengthy
+    else:
+        lengthy = math.floor(TY / PY)
+        starty  = (ranky - 1) * lengthy + TY % PY
+
+    # Z partition
+    if rankz <= TZ % PZ:
+        lengthz = math.ceil(TZ / PZ)
+        startz  = (rankz - 1) * lengthz
+    else:
+        lengthz = math.floor(TZ / PZ)
+        startz  = (rankz - 1) * lengthz + TZ % PZ
+
+    starts.append((startx, starty, startz))
+    lengths.append((lengthx, lengthy, lengthz))
+
+    NX = lengthx + 2
+    NY = lengthy + 2
+    NZ = lengthz + 2
+
+    data = np.zeros((NX, NY, NZ), dtype=np.int32)
+
+    for i in range(1, NX + 1):
+        for j in range(1, NY + 1):
+            for k in range(1, NZ + 1):
+                # Periodic boundary in X
+                id_ = startx + i - 1
+                if id_ == 0:
+                    id_ = TX
+                if id_ == TX + 1:
+                    id_ = 1
+
+                # Periodic boundary in Y
+                jd = starty + j - 1
+                if jd == 0:
+                    jd = TY
+                if jd == TY + 1:
+                    jd = 1
+
+                # Periodic boundary in Z
+                kd = startz + k - 1
+                if kd == 0:
+                    kd = TZ
+                if kd == TZ + 1:
+                    kd = 1
+
+                # Convert to 0-based indexing for numpy
+                data[i - 1, j - 1, k - 1] = G[id_ - 1, jd - 1, kd - 1]
+
+    mpirank_str = f'{a - 1:04d}'
+    out_filename = f'./data/data{mpirank_str}.dat'
+    with open(out_filename, 'w') as fid:
+        for i in range(NX):
+            for j in range(NY):
+                for k in range(NZ):
+                    fid.write(f'{int(data[i, j, k])}\n')
