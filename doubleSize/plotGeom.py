@@ -37,13 +37,15 @@ for i in range(TX):
 
 # --- Remap solid values ---
 # Replace 1 -> 0 (gas)
-solidIdx = 3
+wettingSolidIdx = 3
+nonWettingSolidIdx = 2
+liquidIdx = 1
 gasIdx = 0
 G[G == 1] = gasIdx
 
 # --- Solid initialization ---
 # Replace -1 -> solidIdx
-G[G == -1] = solidIdx
+G[G == -1] = wettingSolidIdx
 
 
 
@@ -59,9 +61,25 @@ TY = TY + Ny_extra
 
 # --- Extract the single small leaf ---
 singleSmallLeafStart = 20
-TX_singleSmallLeaf = 88 
+TX_singleSmallLeaf = 90 
 
 # Extract the small leaf
+# G_singleSmallLeaf_original = np.zeros[singleSmallLeafStart:singleSmallLeafStart + TX_singleSmallLeaf,
+#     TY, 14:100
+# ]
+
+floor = 12
+
+# for i in range(TX):
+#     if i >= 20 and i <= 85:
+#         for j in range(TY):
+#             for k in range(TZ):
+#                 G_singleSmallLeaf_original[i,j,k] = G[i,j,k]
+#     elif i>85 and i <= 90:
+#         for j in range(TY):
+#             if j> floor and j < 20:
+#                 G_singleSmallLeaf_original[i,j,k] = gasIdx
+
 G_singleSmallLeaf_original = G[
     singleSmallLeafStart:singleSmallLeafStart + TX_singleSmallLeaf,
     :, 14:100
@@ -131,13 +149,15 @@ G = G_X_ext
 # --- Set a block of cells to solid (3) ---
 # MATLAB: i=1:100, j=1:10  -> 0-based: i=0:100, j=0:10
 # This creates space for a reservoir before the leaves start
-G[:, 0:20, 0:TZ] = solidIdx
+
+floor = 12
+G[:, 0:floor, 0:TZ] = wettingSolidIdx
 
 reservoirFrontWall_x = Nx_extra - 14
 reservoirBackWall_x = 14
 reservoirHeight = int(0.9*TY)
 reservoirLiquidHeight = int(0.9*reservoirHeight)
-reservoirOutletHeight = int(0.25*reservoirHeight)
+reservoirOutletHeight = int(0.33*reservoirHeight)
 dx = 10
 for i in range(0, TX):
     for j in range(0, TY):
@@ -149,31 +169,36 @@ for i in range(0, TX):
             if G[i,j,k] == gasIdx:
                 if reservoirBackWallCond or reservoirFrontWallCond: 
                     #print("condition met")
-                    G[i,j,k] = solidIdx - 1
+                    G[i,j,k] = wettingSolidIdx - 1
                     #print("New value is", G[i,j,k])
             
-            # if G[i,j,k] == gasIdx:
-            #     if (i >= reservoirBackWall_x + dx) and (i <= reservoirFrontWall_x ) and (j < reservoirLiquidHeight):
-            #         G[i,j,k] = 1
+            if G[i,j,k] == gasIdx:
+                if (i >= reservoirBackWall_x + dx) and (i <= reservoirFrontWall_x ) and (j < reservoirLiquidHeight):
+                    G[i,j,k] = liquidIdx
+
+            if G[i,j,k] == wettingSolidIdx:
+                if (i >= reservoirFrontWall_x + dx + X_overlap + TX_singleSmallLeaf):
+                    if (j > floor):
+                        G[i,j,k] = gasIdx
                     
             # if (i > 95) and ( ( k < 5) or ( k> 89) ) and (j < 23):
             #     if G[i,j,k] == gasIdx:
-            #         G[i,j,k] = solidIdx
+            #         G[i,j,k] = wettingSolidIdx
                     
             # if (i > 205) and (k > 5) and (k < (TZ - 5)) and (j > 6):
-            #     if G[i,j,k] == solidIdx:
+            #     if G[i,j,k] == wettingSolidIdx:
             #         G[i,j,k] = gasIdx
                     
             # if (i > 186) and (k > 5) and (k < (TZ - 5)) and (j > 6) and (j < 11):
-            #     if G[i,j,k] == solidIdx:
+            #     if G[i,j,k] == wettingSolidIdx:
             #         G[i,j,k] = gasIdx
                     
             # if (i > 197) and (i < 215) and (k > 9) and (k < 34) and (j > 6) and (j < 20):
-            #     if G[i,j,k] == solidIdx:
+            #     if G[i,j,k] == wettingSolidIdx:
             #         G[i,j,k] = gasIdx
                     
             # if (i > 197) and (i < 215) and (k > 61) and (k < 85) and (j > 6) and (j < 20):
-            #     if G[i,j,k] == solidIdx:
+            #     if G[i,j,k] == wettingSolidIdx:
             #         G[i,j,k] = gasIdx
                     
             # if (i > 92) and (i < 191) and (k > 5) and (k < (TZ - 5)) and (j < 20):
@@ -194,7 +219,7 @@ clMobility = 0.375
 saveInterval = 100
 numSteps = int(1e5)
 
-PX = 10
+PX = 2
 PY = 1
 PZ = 1
 
