@@ -61,29 +61,34 @@ TY = TY + Ny_extra
 
 # --- Extract the single small leaf ---
 singleSmallLeafStart = 20
-TX_singleSmallLeaf = 90 
+TX_singleSmallLeaf = 100 
 
 # Extract the small leaf
-# G_singleSmallLeaf_original = np.zeros[singleSmallLeafStart:singleSmallLeafStart + TX_singleSmallLeaf,
-#     TY, 14:100
-# ]
+G_singleSmallLeaf_original = np.zeros([TX_singleSmallLeaf,
+    TY, 100 - 14])
 
 floor = 12
 
-# for i in range(TX):
-#     if i >= 20 and i <= 85:
-#         for j in range(TY):
-#             for k in range(TZ):
-#                 G_singleSmallLeaf_original[i,j,k] = G[i,j,k]
-#     elif i>85 and i <= 90:
-#         for j in range(TY):
-#             if j> floor and j < 20:
-#                 G_singleSmallLeaf_original[i,j,k] = gasIdx
+secondRegion = 20
+for i in range(TX):
+    if i >= singleSmallLeafStart and i < singleSmallLeafStart + TX_singleSmallLeaf:
+        for j in range(TY):
+            for k in range(14, 100):
+                G_singleSmallLeaf_original[i - singleSmallLeafStart, j, k - 14] = G[i, j, k]
 
-G_singleSmallLeaf_original = G[
-    singleSmallLeafStart:singleSmallLeafStart + TX_singleSmallLeaf,
-    :, 14:100
-].copy()
+for i in range(TX):
+    if i > singleSmallLeafStart + TX_singleSmallLeaf - secondRegion and i < singleSmallLeafStart + TX_singleSmallLeaf:
+        #print("condition met")
+        for j in range(TY):
+            if j >= floor and j < 32:
+                for k in range(70, 100):
+                    #print("condition met")
+                    G_singleSmallLeaf_original[i - singleSmallLeafStart, j, k - 14] = gasIdx
+
+# G_singleSmallLeaf_original = G[
+#     singleSmallLeafStart:singleSmallLeafStart + TX_singleSmallLeaf,
+#     :, 14:100
+# ].copy()
 
 # Create a gas-filled array with the full Z dimension
 G_singleSmallLeaf = gasIdx * np.ones(
@@ -96,7 +101,7 @@ Z_leaf = G_singleSmallLeaf_original.shape[2]  # 33
 Z_start = (TZ - Z_leaf) // 2
 Z_end = Z_start + Z_leaf
 
-G_singleSmallLeaf[:, :, Z_start:Z_end] = G_singleSmallLeaf_original
+G_singleSmallLeaf[:TX_singleSmallLeaf, :, Z_start:Z_end] = G_singleSmallLeaf_original
 
 print("Small leaf shape:", G_singleSmallLeaf.shape)
 print("Small leaf Z range:", Z_start, "to", Z_end - 1)
@@ -123,11 +128,11 @@ G_merge[:TX_singleSmallLeaf, :, :] = G_singleSmallLeaf
 original_start = TX_singleSmallLeaf - X_overlap
 
 # Preserve the original solid voxels where geometries overlap
-original_region = G_merge[
-    original_start:original_start + TX_original, :, :
-]
+# original_region = G_merge[
+#     original_start:original_start + TX_original, :, :
+# ]
 
-original_region[G != gasIdx] = G[G != gasIdx]
+#original_region[G != gasIdx] = G[G != gasIdx]
 
 G = G_merge
 TX = G.shape[0]
@@ -176,10 +181,10 @@ for i in range(0, TX):
                 if (i >= reservoirBackWall_x + dx) and (i <= reservoirFrontWall_x ) and (j < reservoirLiquidHeight):
                     G[i,j,k] = liquidIdx
 
-            if G[i,j,k] == wettingSolidIdx:
-                if (i >= reservoirFrontWall_x + dx + X_overlap + TX_singleSmallLeaf):
-                    if (j > floor):
-                        G[i,j,k] = gasIdx
+            # if G[i,j,k] == wettingSolidIdx:
+            #     if (i >= reservoirFrontWall_x + dx + X_overlap + TX_singleSmallLeaf):
+            #         if (j > floor):
+            #             G[i,j,k] = gasIdx
                     
             # if (i > 95) and ( ( k < 5) or ( k> 89) ) and (j < 23):
             #     if G[i,j,k] == gasIdx:
@@ -219,7 +224,7 @@ clMobility = 0.375
 saveInterval = 100
 numSteps = int(1e5)
 
-PX = 2
+PX = 5
 PY = 1
 PZ = 1
 
